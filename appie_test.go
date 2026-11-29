@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -485,5 +486,38 @@ func TestFetchNutritionalInfoMock(t *testing.T) {
 	}
 	if info[1].Name != "Protein" || info[1].Type != "PROTEIN" || info[1].Value != "8.2 g" {
 		t.Errorf("unexpected second nutrient: %+v", info[1])
+	}
+}
+
+// From a few days before the next bonus week, the metadata also lists that week.
+// Its categories must not be queried: AH returns 404 for them with today's date.
+func TestGetBonusProductsIgnoresNextPeriod(t *testing.T) {
+	var queried []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/mobile-services/bonuspage/v3/metadata":
+			io.WriteString(w, `{"periods":[
+				{"bonusStartDate":"2026-11-23","bonusEndDate":"2026-11-29","tabs":[{"urlMetadataList":[{"bonusType":"NATIONAL","description":"Kaas"}]}]},
+				{"bonusStartDate":"2026-11-30","bonusEndDate":"2026-12-06","tabs":[{"urlMetadataList":[{"bonusType":"NATIONAL","description":"Vis"}]}]}]}`)
+		case "/mobile-services/bonuspage/v2/section":
+			cat := r.URL.Query().Get("category")
+			queried = append(queried, cat)
+			if cat != "Kaas" {
+				http.Error(w, `{"message":"Failed dependency"}`, http.StatusNotFound)
+				return
+			}
+			io.WriteString(w, `{"sectionDescription":"Kaas","bonusGroupOrProducts":[]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := New(WithBaseURL(srv.URL))
+	if _, err := c.GetBonusProducts(context.Background()); err != nil {
+		t.Fatalf("GetBonusProducts: %v", err)
+	}
+	if len(queried) != 1 || queried[0] != "Kaas" {
+		t.Fatalf("queried categories = %v, want [Kaas]", queried)
 	}
 }

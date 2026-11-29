@@ -72,8 +72,13 @@ func (c *Client) getBonusMetadata(ctx context.Context) ([]string, error) {
 		return nil, fmt.Errorf("get bonus metadata failed: %w", err)
 	}
 
+	// Only the current period: a few days before the next bonus week AH also lists
+	// that week, and its categories return 404 when queried with today's date.
+	if len(result.Periods) == 0 {
+		return nil, nil
+	}
 	var categories []string
-	for _, period := range result.Periods {
+	for _, period := range result.Periods[:1] {
 		for _, tab := range period.Tabs {
 			for _, meta := range tab.URLMetadataList {
 				if meta.BonusType == "NATIONAL" {
